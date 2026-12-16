@@ -107,6 +107,45 @@ jobs:
             none) case "$after" in v22.12.*) ;; *) echo "::error::expected Node 22.12 to be set up, got $after"; exit 1 ;; esac ;;
           esac
 
+      # A pull request run with preview: auto takes the preview path: no domain
+      # is needed, nothing is uploaded on a dry run, and both url outputs stay
+      # empty. On a push to main the same step deploys to the domain instead,
+      # so it needs one; this check runs only on pull requests.
+      - id: preview
+        if: github.event_name == 'pull_request'
+        uses: ./
+        with:
+          directory: ./test/site
+          preview: auto
+          dry-run: 'true'
+
+      - name: Check the preview dry run
+        if: github.event_name == 'pull_request'
+        env:
+          OUTCOME: ${{ steps.preview.outcome }}
+          URL: ${{ steps.preview.outputs.url }}
+          PREVIEW_URL: ${{ steps.preview.outputs.preview-url }}
+        run: |
+          test "$OUTCOME" = success || { echo "::error::the preview dry run failed: $OUTCOME"; exit 1; }
+          test -z "$URL$PREVIEW_URL" || { echo "::error::a preview dry run should set no address, got url='$URL' preview-url='$PREVIEW_URL'"; exit 1; }
+          echo "Preview dry run took the preview path with no domain."
+
+      # Without preview: auto a pull request still deploys to the domain, so a
+      # missing domain is refused (the default stays off, ee-cdn #1282).
+      - id: nodomain
+        uses: ./
+        continue-on-error: true
+        with:
+          directory: ./test/site
+          dry-run: 'true'
+
+      - name: Check previews are off by default
+        env:
+          OUTCOME: ${{ steps.nodomain.outcome }}
+        run: |
+          test "$OUTCOME" = failure || { echo "::error::with no domain and no preview: auto the step should fail, outcome was $OUTCOME"; exit 1; }
+          echo "No domain and preview off: refused, as it should be."
+
       # The level guard in action.yml runs before the CLI. Level 1 must be refused.
       - id: level1
         uses: ./
